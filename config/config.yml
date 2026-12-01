@@ -1,0 +1,63 @@
+# Bundled defaults of review-hub. Override them in the global config
+# (~/.config/review-hub/config.yml) or the project config (<repo>/.review-hub/config.yml).
+# Every field is described in config/config.md.
+
+max-concurrent-checks: 5
+check-timeout: 15   # minutes a check may run before it counts as inconclusive
+fixer-mode: ask
+fixer-budget: 2     # fixer runs in a row on failed static checks before a round
+max-rounds: 3       # rounds in a local review; findings get at most max-rounds - 1 fixer runs
+static: null
+profile: default
+
+checks:
+  requirements:
+    type: agent
+    plugin: review-hub
+    target: requirements
+    priority: high
+  code-check:
+    type: agent
+    plugin: review-hub
+    target: code-check
+    priority: high
+  security:
+    type: agent
+    plugin: review-hub
+    target: security
+    priority: high
+  migrations-check:
+    type: agent
+    plugin: review-hub
+    target: migrations-check
+    priority: high
+  cross-service-impact:
+    type: agent
+    plugin: review-hub
+    target: cross-service-impact
+    priority: medium
+  performance-check:
+    type: agent
+    plugin: review-hub
+    target: performance-check
+    priority: medium
+  readability:
+    type: agent
+    plugin: review-hub
+    target: readability
+    priority: low
+  deployment-notes:
+    type: agent
+    plugin: review-hub
+    target: deployment-notes
+    priority: low
+
+groups:
+  core: [requirements, code-check]
+  risk: [security, migrations-check, cross-service-impact]
+  quality: [performance-check, readability]
+  release: [deployment-notes]
+
+profiles:
+  default: [core, risk, quality, release]
+  quick: [core]

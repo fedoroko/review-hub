@@ -1,0 +1,18 @@
+{
+  "changed_files": [
+    "internal/billing/retry.go",
+    "internal/billing/retry_test.go"
+  ],
+  "fixed": [
+    "F1"
+  ],
+  "not_fixed": [
+    {
+      "id": "F3",
+      "reason": "Renaming the public API method changes the contract for other services; it needs your decision."
+    }
+  ],
+  "verified_with": [
+    "go test ./internal/billing/..."
+  ]
+}

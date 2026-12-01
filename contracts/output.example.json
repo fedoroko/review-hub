@@ -1,0 +1,25 @@
+{
+  "status": "failed",
+  "findings": [
+    {
+      "severity": "high",
+      "title": "A retried invoice can charge the customer twice",
+      "description": "chargeInvoice retries on any error, including a timeout after the provider has accepted the request. The retry sends no idempotency key, so the provider treats it as a new charge.",
+      "location": {
+        "file": "internal/billing/retry.go",
+        "line": 87
+      },
+      "suggestion": "Send the invoice ID as the provider's Idempotency-Key header on every attempt, or retry only on errors returned before the request was sent."
+    },
+    {
+      "severity": "info",
+      "title": "New setting BILLING_MAX_RETRIES must be set before rollout",
+      "description": "config.Load fails at startup when BILLING_MAX_RETRIES is missing, and the deployment manifests in this repository don't define it.",
+      "location": null,
+      "suggestion": "Add BILLING_MAX_RETRIES to the environment of every billing-api deployment before the release."
+    }
+  ],
+  "limitations": [
+    "The payment provider client is vendored as a compiled module, so its own retry behaviour couldn't be checked."
+  ]
+}

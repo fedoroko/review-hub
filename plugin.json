@@ -1,0 +1,14 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "review-hub",
+  "version": "0.1.0",
+  "description": "Coordinate parallel read-only reviews and user-requested fixes in one conversation.",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "review-hub",
+        "shortDescription": "Configurable review jobs and a fixer, coordinated by start-review"
+      }
+    }
+  }
+}

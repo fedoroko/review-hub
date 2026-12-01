@@ -1,0 +1,28 @@
+# Project config of a Go service: .review-hub/config.yml in the repository root.
+
+# Lint and test before any review check starts.
+static: ./scripts/check.sh
+
+# Fix failed static checks and findings without asking.
+fixer-mode: auto
+
+checks:
+  # The team's style guide, from a skill installed locally, outside a plugin.
+  team-style:
+    type: skill
+    target: style-guide-review
+    priority: low
+  # OpenAPI compatibility, from an agent in the platform-tools plugin.
+  api-contracts:
+    type: agent
+    plugin: platform-tools
+    target: openapi-diff
+    priority: high
+
+groups:
+  # Replaces the bundled quality group: readability is covered by team-style.
+  quality: [performance-check, team-style]
+  api: [api-contracts]
+
+profiles:
+  default: [core, risk, quality, api, release]

@@ -1,0 +1,16 @@
+{
+  "name": "review-hub",
+  "version": "0.1.0",
+  "description": "Coordinate parallel read-only reviews and user-requested fixes in one conversation.",
+  "agents": [
+    "./agents/requirements.md",
+    "./agents/code-check.md",
+    "./agents/readability.md",
+    "./agents/cross-service-impact.md",
+    "./agents/migrations-check.md",
+    "./agents/security.md",
+    "./agents/performance-check.md",
+    "./agents/deployment-notes.md",
+    "./agents/fixer.md"
+  ]
+}
