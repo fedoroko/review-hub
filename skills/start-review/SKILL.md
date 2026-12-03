@@ -16,6 +16,18 @@ Terms used across review-hub:
 - **PR**: a GitHub pull request or a GitLab merge request.
 - **static checks**: the project's `static` command (linters, tests), run before the pool; for a PR,
   its CI instead.
+- **executor**: [scripts/exec.py](../../scripts/exec.py), the queue of the commands run in a local
+  round. It runs nothing itself: a caller claims a command, runs it with its own shell and records
+  the exit code. Until the code changes, each command runs once, one at a time, and every check sees
+  its result.
+- **journal**: the executor's directory for one round, `round-<N>/static/` of the review directory:
+  `index.md` lists the runs, and `<id>.log` holds each run's output.
+- **checkout state**: what you compare to see whether the local checkout changed. Record the output
+  of `git status --porcelain`, `git diff HEAD` and
+  `git ls-files -o --exclude-standard -z | xargs -0 -r sha256sum` (the hashes of untracked files
+  that aren't ignored), all run from the repository root. Ignored build output doesn't count.
+- **review directory**: where a review keeps its files, by [Review directory](#review-directory).
+- **`<plugin-root>`**: the absolute path of the plugin, two levels above this skill's directory.
 - **worker**: the fresh agent, with a clean context, that runs one job.
 - **round**: one run of the whole pool on one shared input.
 - **execution failure**: the coordinator's record for a check that gave no valid response.
@@ -24,7 +36,10 @@ Terms used across review-hub:
 
 - A review makes only these writes:
   - one consolidated comment on the reviewed PR, posted by the coordinator (`remote`);
-  - the fixer's edits to the local working tree (`local`).
+  - the fixer's edits to the local working tree (`local`);
+  - the build output that `static` and the commands of the checks leave in the local checkout
+    (`local`);
+  - the files of the review directory.
 
   Everything else is read-only: the checks, git, GitHub, GitLab, the configuration and the host's
   plugins.
@@ -42,7 +57,8 @@ Terms used across review-hub:
    is the task, not the source.
 2. [Get the task](#get-the-task).
 3. Follow [Local review](#local-review) or [PR review](#pr-review). If the user names two or more
-   profiles to compare, follow [A/B run](#ab-run) instead.
+   profiles to compare, follow [A/B run](#ab-run) instead. Keep the review's files as
+   [Review directory](#review-directory) says.
 
 ## Get the task
 
@@ -55,6 +71,39 @@ The task is a reference to the requirements: a ticket URL or the path of a requi
 
 Also take the optional artifacts (documentation, diagrams, related tickets) and context (constraints,
 focus areas) the user already gave.
+
+## Review directory
+
+Every review keeps its files in `<reviews>/<project>/<branch>/<started-at>/`:
+
+- `<reviews>`: `$XDG_STATE_HOME/review-hub/reviews`, or `~/.local/state/review-hub/reviews` if
+  `XDG_STATE_HOME` isn't set.
+- `<project>`: for `local`, `_local/` and the name of the repository root's directory; for `remote`,
+  the PR's host and project path, such as `github.com/acme/billing`.
+- `<branch>`: the checked-out branch for `local`, the PR's source branch for `remote`. A detached
+  HEAD is `detached-<short SHA>`.
+- `<started-at>`: the UTC time you create the directory, such as `2026-12-03T14-05-12Z`.
+
+In `<project>` and `<branch>`, replace every character outside `A-Za-z0-9._-` with `-`, except the
+`/` between the parts of a remote project path. Create the directory once the source is resolved.
+It is outside the checkout, so its files never enter the reviewed diff.
+
+Write each file as soon as you have its content:
+
+| File | Content |
+|---|---|
+| `config.json` | the output of `resolve`; in an A/B run, `config-<profile>.json` per profile |
+| `input.json` | the shared input |
+| `round-<N>/static/` | the round's journal (`local`) |
+| `round-<N>/<profile>/responses/<check>.json` | a check's valid response, as returned |
+| `round-<N>/<profile>/responses/<check>.txt` | the raw response of a check that broke the contract |
+| `round-<N>/<profile>/report.md` | the profile's report of the round |
+| `round-<N>/fixer/static-<K>.json` | the fixer's answer to the round's `K`-th failed `static` run |
+| `round-<N>/fixer/findings.json` | the fixer's answer to the round's findings |
+| `round-<N>/comment.txt` | the URL of each published comment (`remote`) |
+
+Rounds and `K` count from 1. In an A/B run, every profile's round goes to `round-1/`, each in its own
+`<profile>` directory, and they share one journal.
 
 ## Local review
 
@@ -86,17 +135,16 @@ repeat for at most max-rounds rounds:
    exactly. Add `repository` to the shared input.
 4. Run rounds, each with fresh workers and the same `base_sha` and input. Every round reviews the
    whole diff from `base_sha`, not only the fixer's patches.
-   1. If `static` isn't `null`, record the untracked files that aren't ignored
-      (`git ls-files -o --exclude-standard`), then run `static` from the repository root.
-      - Exit code 0: the static checks passed. If the run left new untracked files that aren't
-        ignored, they would enter the reviewed diff: list them and ask the user how to proceed.
-      - Any other code: report the command and its output, hand the failure to the fixer by
-        [Fix](#fix), and run `static` again. After `fixer-budget` fixer runs in a row, or if the
-        user declines the fix, stop.
-   2. [Run a round](#run-a-round). Keep the checkout unchanged until the round ends.
-   3. Report in the conversation by the [report template](references/report.md); from the second
+   1. Create the round's journal:
+      `python3 <plugin-root>/scripts/exec.py --journal <review directory>/round-<N>/static init --lease <check-timeout>`.
+   2. Pass the [static gate](#static-gate). If it stops the review, go to the last step.
+   3. Record the checkout state, then [run a round](#run-a-round). Don't change the checkout until
+      the round ends. If its state changed during the round, list the changed files in the report.
+      Before the fixer or the next round, ask the user whether to keep them in the reviewed diff or
+      stop.
+   4. Report in the conversation by the [report template](references/report.md); from the second
       round on, by [Verification round](references/report.md#verification-round).
-   4. If the report has code findings (`severity` `high`, `medium` or `low`) and this isn't round
+   5. If the report has code findings (`severity` `high`, `medium` or `low`) and this isn't round
       `max-rounds`, hand them to the fixer by [Fix](#fix), then start the next round. Execution
       failures (missing access, unavailable tools, invalid responses) are not findings, so they never
       justify a fix.
@@ -107,6 +155,22 @@ repeat for at most max-rounds rounds:
    - a verification round resolved none of the open findings.
 6. If the review stops with problems left, tell the user what is left and why: the failing `static`
    output, or the open findings, with the reasons from the fixer's `not_fixed`.
+
+## Static gate
+
+For a local review, once per round. Skip it if `static` is `null`. `<exec>` below stands for
+`python3 <plugin-root>/scripts/exec.py --journal <journal> --owner static`.
+
+1. Record the checkout state.
+2. Claim `static`: `<exec> claim '<static>'`, with the command quoted for the shell. Run the line
+   the claim prints, from the repository root, then call `finish` with the exit code, as the claim
+   says.
+3. Exit code 0: the static checks passed. If the checkout state changed, list the changed files and
+   ask the user whether to keep them in the reviewed diff or stop.
+4. Any other code: report the command and the end of its output, `<exec> show <id>`, and hand the
+   failure to the fixer by [Fix](#fix), with the log's path. The fixer changes the code, so then
+   run `<exec> outdate` and go back to step 1. After `fixer-budget` fixer runs in a row, or if the
+   user declines the fix, stop the review.
 
 ## PR review
 
@@ -141,7 +205,7 @@ gets its own round on the same code, and no profile sees another's results.
 
 1. Follow your source section, [Local review](#local-review) or [PR review](#pr-review), up to its
    round: resolve the source, resolve the configuration once per profile with `--profile <name>`,
-   and handle the static checks once.
+   and handle the static checks once. For `local`, every profile's checks use the one journal.
 2. Build one shared input for all profiles.
 3. [Run a round](#run-a-round) per profile, all in one queue under one `max-concurrent-checks`. A
    check that is in several profiles gets its own worker in each. Keep the responses of each profile
@@ -159,8 +223,7 @@ for findings and only one round per profile.
 
 ## Resolve the configuration
 
-Run [resolve](../../config/config.md#resolve) in the main conversation. `<plugin-root>` is two levels
-above this skill's directory. Pass:
+Run [resolve](../../config/config.md#resolve) in the main conversation. Pass:
 
 - `--project-config` as your source section says;
 - `--profile`, if the user named a profile.
@@ -190,12 +253,14 @@ Then follow [start-fixer](references/start-fixer.md).
    `base_sha`, `task`, `artifacts` (`[]` if none) and `context` (`""` if none), plus the fields your
    source section names.
 3. Keep the task and artifacts as references: each worker reads what its check needs.
-4. Keep the input in the conversation or in a host artifact outside the reviewed checkout, because a
-   new file in the checkout would enter the reviewed diff.
+4. Write the input to `input.json` in the review directory.
 5. Launch every check of the pool by [start-check](references/start-check.md), all with this same
    input. Run at most `max-concurrent-checks` workers at once, fewer if the host requires it. Start
    the next check as soon as a slot frees.
 6. A check that ends `inconclusive` or with an execution failure doesn't stop the others. Collect each
    response or execution failure under the check's `name`.
+7. For `local`, when a check's worker ends in any way, release the runs it left claimed, so they
+   don't hold the queue: `python3 <plugin-root>/scripts/exec.py --journal <journal> --owner <owner> release`,
+   with the owner from its prompt.
 
 The round ends when every check has a response or an execution failure.

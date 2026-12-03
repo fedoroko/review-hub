@@ -6,7 +6,10 @@ comment alike.
 ```markdown
 # review-hub
 
-> <Warning if the reviewed PR revision is stale or its freshness couldn't be verified; omit otherwise.>
+> <Warnings, one line each; omit the block when none applies:
+> the PR has no CI, so nothing built or tested its code;
+> commands run during the round changed the checkout: <files>;
+> the reviewed PR revision is stale, or its freshness couldn't be verified.>
 
 **<N high, N medium, N low, N notes · checks: N pass, N failed, N inconclusive>**
 

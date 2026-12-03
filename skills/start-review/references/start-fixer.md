@@ -4,9 +4,7 @@ The fixer is the [fixer agent](../../../agents/fixer.md): a job that edits the l
 It isn't a check, so it is never in the pool. Start it only for `local`, after
 [Fix](../SKILL.md#fix) has cleared it by `fixer-mode`.
 
-1. Record the state of the working tree, to compare after the fix: `git status --porcelain`,
-   `git diff HEAD`, and the hashes of untracked files that aren't ignored
-   (`git ls-files -o --exclude-standard -z | xargs -0 sha256sum`).
+1. Record the [checkout state](../SKILL.md#start-review), to compare after the fix.
 2. Launch a fresh agent: the `review-hub:fixer` agent, or, if the host has no native agent
    registration, a generic worker that follows `agents/fixer.md`. Give it:
    - what to fix: the selected findings in full, as the report shows them, or the `static` command

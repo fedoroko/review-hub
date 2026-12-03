@@ -30,7 +30,8 @@ How a field is overridden:
   global config override the project.
 - `max-concurrent-checks` (integer from 1): how many checks run at once.
 - `check-timeout` (integer from 1): the minutes each check of the pool may run. A check that runs
-  longer is an execution failure, reported as `inconclusive`.
+  longer is an execution failure, reported as `inconclusive`. It is also the lease of a command
+  claimed through the executor: a claim that isn't finished by then stops holding the queue.
 - `fixer-mode` (`ask` or `auto`): what a local review does with failed static checks and with
   findings. `ask` asks the user before starting the fixer; `auto` starts it at once.
 - `fixer-budget` (integer from 1): how many times in a row the fixer may fix failed static checks

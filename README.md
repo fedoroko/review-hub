@@ -14,14 +14,16 @@ The plugin is a draft: it isn't installed anywhere or listed in a marketplace. T
 
 - **Local changes**: the diff from a chosen commit to the current working tree, uncommitted and
   untracked files included. Your static checks (linters, tests) run first, and the review starts only
-  when they pass. The report goes to the conversation. A separate fixer agent fixes failed static
-  checks and findings, after asking you or at once, as you configure; after a fix, everything runs
-  again, within the limits you set.
+  when they pass. A check that needs to build the project or run a tool, such as the tests with a
+  race detector, claims it through the executor, a shared queue. Commands run one at a time, each
+  only once until the code changes, and every check sees the result. The report goes to the
+  conversation. A separate fixer agent fixes failed static checks and findings, after asking you or
+  at once, as you configure; after a fix, everything runs again, within the limits you set.
 - **GitHub pull requests and GitLab merge requests**: the agent reads the code at pinned commits,
-  without a clone. It uses a GitHub or GitLab integration it is allowed to use, such as an MCP server
-  or the `gh` and `glab` CLIs, and never raw HTTP requests. The review starts only when the CI is
-  green. The report is posted as one comment, and the conversation gets a short summary. Nothing else
-  in the PR changes.
+  without a clone, and runs nothing. It uses a GitHub or GitLab integration it is allowed to use,
+  such as an MCP server or the `gh` and `glab` CLIs, and never raw HTTP requests. The review starts
+  only when the CI is green. The report is posted as one comment, and the conversation gets a short
+  summary. Nothing else in the PR changes.
 
 To start a review, ask the agent to review your local changes or give it a PR or MR URL: this runs
 the `start-review` skill. A review needs a link to the task, either a ticket or a requirements file.
@@ -74,6 +76,20 @@ with your lint and test command; the `configure` skill also changes configs and 
 PyYAML (`pip install pyyaml`). [config/config.md](config/config.md) describes every field, and
 [config/example.yml](config/example.yml) is a project config.
 
+## Permissions
+
+In a local review, checks run builds, tests and tools with their own shell, so your usual permission
+rules apply to every command. The executor, `python3 <plugin>/scripts/exec.py` where `<plugin>` is
+the plugin's directory, runs nothing: it only keeps the queue and the journal. Allowing it in the
+host's permissions is safe and saves a prompt per call.
+
+## Review files
+
+Every review keeps its config, input, check answers, reports, fixer answers and command logs in
+`~/.local/state/review-hub/reviews/` (`$XDG_STATE_HOME/review-hub/reviews/` if that is set), in a
+directory per project, branch and start time. In each round, `static/index.md` lists the commands
+that ran, `static` included, next to their logs. Nothing cleans the reviews up.
+
 ## Layout
 
 - [start-review](skills/start-review/SKILL.md): the coordinator skill, the entry point of a review.
@@ -87,6 +103,9 @@ PyYAML (`pip install pyyaml`). [config/config.md](config/config.md) describes ev
   - [start-fixer](skills/start-review/references/start-fixer.md): how to start the fixer.
 - [configure](skills/configure/SKILL.md): the skill that sets up a project config, changes configs and
   explains what runs.
+- [scripts/config.py](scripts/config.py): merges and validates the config levels.
+- [scripts/exec.py](scripts/exec.py): the executor, the queue and journal of the commands that run
+  in a local round.
 - [contracts/input.md](contracts/input.md) and [contracts/output.md](contracts/output.md): a
   check's input and the format of its answer; [contracts/fixer.md](contracts/fixer.md): the fixer's
   answer. Each has an example next to it.
@@ -97,4 +116,6 @@ PyYAML (`pip install pyyaml`). [config/config.md](config/config.md) describes ev
   for a tiny change. Until then, every check of the active profile runs.
 - **Stronger bundled checks**: the agent prompts in `agents/` are short drafts.
 - **Fixing a PR**, with a push to its branch.
+- **Reproducing findings**: a job that writes a failing test for each high finding of a local round,
+  in a separate worktree, to confirm it before the fix.
 - **Validator** for check answers against the contract.
