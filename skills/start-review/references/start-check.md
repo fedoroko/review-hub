@@ -1,11 +1,12 @@
 # Start a check
 
-The coordinator follows this for each check in the pool once a concurrency slot is free. Checks from
-review-hub and from other plugins start the same way.
+The coordinator follows this for each check in the pool once a concurrency slot is free. A check
+that [Resolve the configuration](../SKILL.md#resolve-the-configuration) already found unavailable
+isn't started: it has its execution failure.
 
 ## Choose how to launch
 
-Every check gets its own worker: a fresh agent with a clean context, repeat rounds included. The
+Every check gets its own worker: a fresh agent with a clean context. The
 check runs as `plugin:target`, or as `target` when `plugin` is empty; `name` is only its label.
 
 - `type: skill`: find the installed skill by `plugin` and `target`. Launch a worker that uses it
@@ -53,7 +54,7 @@ These are execution failures of the check:
 
 - a failed launch;
 - no response within `check-timeout` minutes; stop the worker if the host can;
-- a response that still breaks the contract after the reminder, or without one.
+- a response that still breaks the contract after the reminder, or when no reminder could be sent.
 
 Record an execution failure under the check's `name` with the reason and the raw response, if any.
 Never write a response on the worker's behalf.

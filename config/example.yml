@@ -3,8 +3,9 @@
 # Lint and test before any review check starts.
 static: ./scripts/check.sh
 
-# Fix failed static checks and findings without asking.
-fixer-mode: auto
+# The profiles a review runs. [default] is the bundled value, restated to show the field;
+# [default, bundled] would run both and give a report for each, to compare.
+run-profiles: [default]
 
 checks:
   # The team's style guide, from a skill installed locally, outside a plugin.
@@ -19,10 +20,8 @@ checks:
     target: openapi-diff
     priority: high
 
-groups:
-  # Replaces the bundled quality group: readability is covered by team-style.
-  quality: [performance-check, team-style]
-  api: [api-contracts]
-
-profiles:
-  default: [core, risk, quality, api, release]
+known-profiles:
+  # Adds the team's checks to the bundled ones.
+  default: [requirements, code-check, team-style, api-contracts]
+  # Only the bundled checks.
+  bundled: [requirements, code-check]

@@ -26,13 +26,12 @@ HOME_ENV_VAR = "REVIEW_HUB_HOME"
 STDIN = "-"
 
 NAME_PATTERN = r"[a-zA-Z0-9]+(?:[-_][a-zA-Z0-9]+)*"
-RESERVED_NAMES = {"fixer"}
 CHECK_TYPES = ("skill", "agent")
 PRIORITIES = ("low", "medium", "high")
-FIXER_MODES = ("ask", "auto")
 
-SCALAR_KEYS = ("max-concurrent-checks", "check-timeout", "fixer-mode", "fixer-budget", "max-rounds", "static", "profile")
-MAP_KEYS = ("checks", "groups", "profiles")
+REPLACED_KEYS = ("max-concurrent-checks", "check-timeout", "static", "run-profiles")
+MAP_KEYS = ("checks", "known-profiles")
+RESERVED_PROFILES = {"static"}
 GLOBAL_ONLY_KEYS = ("enforce",)
 CHECK_KEYS = {"type", "plugin", "target", "priority"}
 
@@ -81,7 +80,7 @@ def read_level(path, level):
     if not isinstance(data, dict):
         raise ConfigError(f"{path}: the top level must be a mapping")
 
-    allowed = set(SCALAR_KEYS) | set(MAP_KEYS) | (set(GLOBAL_ONLY_KEYS) if level == "global" else set())
+    allowed = set(REPLACED_KEYS) | set(MAP_KEYS) | (set(GLOBAL_ONLY_KEYS) if level == "global" else set())
     unknown = sorted(set(data) - allowed)
     if unknown:
         raise ConfigError(f"{path}: unknown keys for the {level} config: {', '.join(unknown)}")
@@ -96,10 +95,10 @@ def read_level(path, level):
 
 
 def merge(levels):
-    """Apply levels in order: scalars are replaced, map entries are replaced by name."""
+    """Apply levels in order: replaced keys are replaced whole, map entries are replaced by name."""
     result = {key: {} for key in MAP_KEYS}
     for data in levels:
-        for key in SCALAR_KEYS:
+        for key in REPLACED_KEYS:
             if key in data:
                 result[key] = data[key]
         for key in MAP_KEYS:
@@ -108,8 +107,8 @@ def merge(levels):
 
 
 def validate_check(name, check):
-    if not is_name(name) or name in RESERVED_NAMES:
-        raise ConfigError(f"check name '{name}': use letters, digits, '-' and '_'; 'fixer' is reserved")
+    if not is_name(name):
+        raise ConfigError(f"check name '{name}': use letters, digits, '-' and '_'")
     if not isinstance(check, dict):
         raise ConfigError(f"check {name}: must be a mapping")
 
@@ -134,12 +133,6 @@ def validate(config):
     timeout = config.get("check-timeout")
     if type(timeout) is not int or timeout < 1:
         raise ConfigError("check-timeout must be a positive integer of minutes")
-    for key in ("fixer-budget", "max-rounds"):
-        value = config.get(key)
-        if type(value) is not int or value < 1:
-            raise ConfigError(f"{key} must be a positive integer")
-    if config.get("fixer-mode") not in FIXER_MODES:
-        raise ConfigError("fixer-mode must be ask or auto")
     static = config.get("static")
     if static is not None and (not isinstance(static, str) or not static.strip()):
         raise ConfigError("static must be a command string, or null for none")
@@ -147,52 +140,49 @@ def validate(config):
     for name, check in config["checks"].items():
         validate_check(name, check)
 
-    for name, members in config["groups"].items():
-        if not is_name(name):
-            raise ConfigError(f"group name '{name}': use letters, digits, '-' and '_'")
+    for name, members in config["known-profiles"].items():
+        if not is_name(name) or name in RESERVED_PROFILES:
+            raise ConfigError(f"profile name '{name}': use letters, digits, '-' and '_'; 'static' is reserved")
         if not isinstance(members, list) or not members:
-            raise ConfigError(f"group {name}: must be a non-empty list of check names")
+            raise ConfigError(f"profile {name}: must be a non-empty list of check names")
         for member in members:
             if member not in config["checks"]:
-                raise ConfigError(f"group {name}: unknown check '{member}'")
+                raise ConfigError(f"profile {name}: unknown check '{member}'")
+        if len(set(members)) != len(members):
+            raise ConfigError(f"profile {name}: lists a check more than once")
 
-    for name, groups in config["profiles"].items():
-        if not is_name(name):
-            raise ConfigError(f"profile name '{name}': use letters, digits, '-' and '_'")
-        if not isinstance(groups, list) or not groups:
-            raise ConfigError(f"profile {name}: must be a non-empty list of group names")
-        for group in groups:
-            if group not in config["groups"]:
-                raise ConfigError(f"profile {name}: unknown group '{group}'")
+    selected = config.get("run-profiles")
+    if isinstance(selected, str):
+        selected = [selected]
+    if not isinstance(selected, list) or not selected or not all(isinstance(n, str) for n in selected):
+        raise ConfigError("run-profiles must be a profile name or a non-empty list of them")
+    if len(set(selected)) != len(selected):
+        raise ConfigError("a profile to run is named more than once")
+    for name in selected:
+        if name not in config["known-profiles"]:
+            raise ConfigError(f"profile '{name}' to run is not defined in known-profiles")
+    config["run-profiles"] = selected
 
-    if config.get("profile") not in config["profiles"]:
-        raise ConfigError(f"profile '{config.get('profile')}' is not defined in profiles")
 
-
-def build_pool(config):
+def build_pool(config, profile):
     pool = []
-    seen = set()
-    for group in config["profiles"][config["profile"]]:
-        for name in config["groups"][group]:
-            if name in seen:
-                continue
-            seen.add(name)
-            check = config["checks"][name]
-            plugin = check.get("plugin") or ""
-            entry = {
-                "name": name,
-                "type": check["type"],
-                "plugin": plugin,
-                "target": check["target"],
-                "priority": check["priority"],
-            }
-            if plugin == BUNDLED_PLUGIN and check["type"] == "agent":
-                entry["instructions"] = str(PLUGIN_ROOT / "agents" / f"{check['target']}.md")
-            pool.append(entry)
+    for name in config["known-profiles"][profile]:
+        check = config["checks"][name]
+        plugin = check.get("plugin") or ""
+        entry = {
+            "name": name,
+            "type": check["type"],
+            "plugin": plugin,
+            "target": check["target"],
+            "priority": check["priority"],
+        }
+        if plugin == BUNDLED_PLUGIN and check["type"] == "agent":
+            entry["instructions"] = str(PLUGIN_ROOT / "agents" / f"{check['target']}.md")
+        pool.append(entry)
     return pool
 
 
-def resolve(home, project_config, profile):
+def resolve(home, project_config, profiles):
     default_data = read_level(DEFAULT_CONFIG_PATH, "default")
     if default_data is None:
         raise ConfigError(f"bundled config is missing: {DEFAULT_CONFIG_PATH}")
@@ -208,19 +198,15 @@ def resolve(home, project_config, profile):
     if global_data and global_data.get("enforce"):
         upper.reverse()
     config = merge([default_data] + [data for data in upper if data is not None])
-    if profile is not None:
-        config["profile"] = profile
+    if profiles:
+        config["run-profiles"] = profiles
     validate(config)
 
     return {
-        "profile": config["profile"],
         "max-concurrent-checks": config["max-concurrent-checks"],
         "check-timeout": config["check-timeout"],
-        "fixer-mode": config["fixer-mode"],
-        "fixer-budget": config["fixer-budget"],
-        "max-rounds": config["max-rounds"],
         "static": config.get("static"),
-        "checks": build_pool(config),
+        "run-profiles": {name: build_pool(config, name) for name in config["run-profiles"]},
     }
 
 
@@ -228,7 +214,11 @@ def main():
     parser = argparse.ArgumentParser(description="Resolve the layered review-hub configuration.")
     parser.add_argument("operation", choices=["resolve"])
     parser.add_argument("--project-config", help="path of the project config file, or '-' to read it from stdin")
-    parser.add_argument("--profile", help="run this profile instead of the configured one")
+    parser.add_argument(
+        "--profile",
+        action="append",
+        help="run this profile instead of the configured ones; repeat it for several",
+    )
     arguments = parser.parse_args()
 
     home = Path(os.environ.get(HOME_ENV_VAR) or DEFAULT_HOME).expanduser().resolve()

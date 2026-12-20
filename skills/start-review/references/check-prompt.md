@@ -60,15 +60,15 @@ Whatever the check above says about the form of its answer, answer only as under
 ## Filling the template
 
 - `{{name}}`: the check's `name` from the pool.
-- `{{static state}}`: the round's state. Failed static checks and red or running CI stop the review
-  before a round, so only these four states reach a prompt.
+- `{{static state}}`: one of these four. Failed static checks and red or running CI stop the review
+  before any round.
   - `local` with `static` set: "These static checks already ran on this code and passed:
     `<static>`. Don't run them again: `list` in "Running tools" shows their run."
   - `local` with `static: null`: "The project has no static checks."
   - `remote` with green CI: "The PR's CI already ran at `<head_sha>` and passed. Don't run the
     checks it covers again."
   - `remote` without CI: "The PR has no CI."
-- `{{shared input}}`: the round's shared input, as JSON.
+- `{{shared input}}`: the review's shared input, as JSON.
 - `{{reading rules}}`: by `source`.
   - `local`: "Work in the checkout at `repository`. Review the diff from `base_sha` to the current
     working tree: commits after the base, staged and unstaged changes, and untracked files that
@@ -100,20 +100,19 @@ stay as written, for the worker.
 
 - `{{exec}}`: `python3 <plugin-root>/scripts/exec.py --journal <journal> --owner <owner>`. Take
   [`<plugin-root>` and the journal](../SKILL.md#start-review) from the coordinator's terms; the
-  journal is `round-<N>/static/` of the review directory. `<owner>` is the check's `name`, or
-  `<profile>/<name>` in an A/B run.
+  journal is `static/` of the review directory. `<owner>` is `<profile>/<name>`, with the check's
+  `name`.
 - `{{journal}}`: the journal's path.
 - `{{timeout}}`: `check-timeout`.
 
 ```markdown
 Read the code directly: git, search and file reads need no executor. To build the project or run its
 tests, linters, analyzers or other tools, go through the review's executor, `{{exec}}`. It keeps one
-journal for every check of this round, so that each command runs once, and one at a time.
+journal for every check of this review, so that each command runs once, and one at a time.
 
-1. Read `{{exec}} list`: the commands of this round that are running or finished, with their IDs and
+1. Read `{{exec}} list`: the commands of this review that are running or finished, with their IDs and
    exit codes. If one already covers what you need, read its output with `{{exec}} show <id>`, or
-   search its log, `{{journal}}/<id>.log`. Use only the IDs `list` shows: the other logs belong to
-   code that has changed since. For example, `go test -race ./...` covers
+   search its log, `{{journal}}/<id>.log`. For example, `go test -race ./...` covers
    `go test -race ./internal/...`, but not with other flags or environment variables.
 2. Otherwise claim the command, quoted for the shell: `{{exec}} claim '<command>'`. While another
    command runs, the call waits and says which run it waits for. Then it prints one of two answers:

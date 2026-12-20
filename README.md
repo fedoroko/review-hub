@@ -1,54 +1,96 @@
 # review-hub
 
-A code review framework: run any set of checks on a change and get one merged report. Each check is
+A code review framework: run any set of checks on a change and get one merged report per profile. Each check is
 an agent or a skill that reviews the change for one concern. Plug in the review skills you trust and
 tune the set to your team. The bundled checks are meant to be worth running as they ship.
 
-The checks run in parallel on the same input, and a coordinator merges their answers into one report.
+The checks run in parallel on the same input, and a coordinator merges their answers into a report.
 
-The plugin is a draft: it isn't installed anywhere or listed in a marketplace. The manifests are
-[.claude-plugin/plugin.json](.claude-plugin/plugin.json) for Claude Code and
-[plugin.json](plugin.json) for other compatible hosts.
+## Entities
 
-## What it reviews
+- **Check**: an installed agent or skill that reviews the change for one concern, read-only, and
+  answers in the [output format](contracts/output.md): a status and findings.
+- **Profile**: a named list of checks. The profiles that run decide which checks the review runs;
+  with several, you get a report per profile to compare.
+- **Static checks**: a configurable set of static checks, such as linters and tests, run by one
+  command (usually a script) before the review starts. Their results are kept, so the review checks
+  don't run the same tools again. For a PR, its CI plays this part.
+- **Executor**: the queue through which local checks run builds and tests, so every command runs
+  once and its result is shared. See [Permissions](#permissions).
 
-- **Local changes**: the diff from a chosen commit to the current working tree, uncommitted and
-  untracked files included. Your static checks (linters, tests) run first, and the review starts only
-  when they pass. A check that needs to build the project or run a tool, such as the tests with a
-  race detector, claims it through the executor, a shared queue. Commands run one at a time, each
-  only once until the code changes, and every check sees the result. The report goes to the
-  conversation. A separate fixer agent fixes failed static checks and findings, after asking you or
-  at once, as you configure; after a fix, everything runs again, within the limits you set.
-- **GitHub pull requests and GitLab merge requests**: the agent reads the code at pinned commits,
-  without a clone, and runs nothing. It uses a GitHub or GitLab integration it is allowed to use,
-  such as an MCP server or the `gh` and `glab` CLIs, and never raw HTTP requests. The review starts
-  only when the CI is green. The report is posted as one comment, and the conversation gets a short
-  summary. Nothing else in the PR changes.
+## How a review runs
 
-To start a review, ask the agent to review your local changes or give it a PR or MR URL: this runs
-the `start-review` skill. A review needs a link to the task, either a ticket or a requirements file.
-A PR review needs GitHub or GitLab access connected in the host.
+Ask the agent to review your local changes, or give it a GitHub PR or GitLab MR URL. This runs the
+`start-review` skill:
 
-## Bundled checks
+1. **Source and task.** A PR or MR URL means a remote review; otherwise the agent reviews the
+   checked-out branch of your local repository. Every review needs a link to the task, a ticket or
+   a requirements file: the agent asks for it if you didn't give one.
+2. **What is reviewed.**
+   - Local: the diff from the commit your branch started from (its merge base with `main` or
+     `master`, or a commit you name) to the working tree, uncommitted and untracked files included.
+   - PR: the diff from the merge base to the PR's head commit. The agent reads it without a clone,
+     through a GitHub or GitLab integration you have connected, such as an MCP server or the `gh`
+     and `glab` CLIs. It never sends raw HTTP requests.
+3. **Configuration.** The agent merges the [config levels](#configuration) and takes the checks of
+   the [profiles](#checks-and-profiles) that run. For a PR, the project config comes from the
+   PR's branch. If a check of those profiles isn't installed or is disabled, the agent tells you and
+   asks whether to go on without it; it never installs anything.
+4. **Static gate.**
+   - Local: your `static` command runs, usually a script with your linters and tests. If it fails,
+     you get its output and the review stops.
+   - PR: the agent reads the CI status. Red CI stops the review, running CI means "come back when it
+     finishes", and a PR without CI is reviewed with a warning in the report. Nothing runs locally.
+5. **Checks.** Every check runs in parallel as a fresh agent: same input, its own concern,
+   read-only. A local check that needs to build the project or run a tool, such as the tests with a
+   race detector, claims the command through the executor. Commands run one at a time, each only
+   once, and every check sees the result, `static` included.
+6. **Report.** The agent merges the answers into one report per profile: findings by severity,
+   duplicates merged, and the result of every check.
+   - Local: the reports go to the conversation.
+   - PR: the agent checks that the PR hasn't moved on, posts each report as one comment and gives a
+     short summary in the conversation. Nothing else in the PR changes.
 
-| Check | Group | What it reviews |
-|---|---|---|
-| `requirements` | core | the change against the task and its acceptance criteria |
-| `code-check` | core | logic, error handling, concurrency, resource cleanup |
-| `security` | risk | authorization, trust boundaries, injection, data exposure |
-| `migrations-check` | risk | data integrity and migrations |
-| `cross-service-impact` | risk | contracts and compatibility between services |
-| `performance-check` | quality | compute cost, memory, database access |
-| `readability` | quality | clarity, naming, structure, needless complexity |
-| `deployment-notes` | release | notes for rollout, monitoring and rollback |
+The review doesn't change your code: you fix what it finds and ask for a new review.
 
-The `default` profile runs every group; `quick` runs only `core`.
+## Checks and profiles
 
-To compare profiles, ask for a review with two or more of them, such as "review this with profiles
-default and quick". Each profile runs on the same code without seeing the others' results, and you
-get one report per profile at the end.
+A **check** is an installed agent or skill that reviews the change for one concern and answers in
+the [output format](contracts/output.md). `known-profiles` defines the profiles, each a list of
+checks by name, and `run-profiles` names the profiles that run.
 
-None of these checks reviews test quality or coverage. The agent prompts are in [agents/](agents/).
+```yaml
+checks:
+  security:
+    type: agent                # or skill
+    plugin: my-review-tools    # leave it out for an agent or skill installed outside a plugin
+    target: security-review    # the agent's or skill's name in that plugin
+    priority: high             # low, medium or high
+
+known-profiles:
+  default: [requirements, code-check]
+  strict: [requirements, code-check, security]
+
+run-profiles: [default]
+```
+
+With this config a review runs `requirements` and `code-check`. To run another profile once, name
+it: "review this with profile strict". To set it for good, set `run-profiles: [strict]`.
+
+To compare profiles, name several: `run-profiles: [default, strict]` in the config, or "review this with
+profiles default and strict" for one review. Each profile runs on the same code without seeing the
+others' results, and you get one report per profile at the end, to compare yourself.
+
+### Bundled checks
+
+| Check | What it reviews |
+|---|---|
+| `requirements` | the change against the task and its acceptance criteria |
+| `code-check` | logic, error handling, concurrency, resource cleanup |
+
+The bundled `default` profile runs both. The bundled checks don't cover security,
+performance, tests and other concerns: add your own checks for them. Their prompts are in
+[agents/](agents/).
 
 ## Configuration
 
@@ -63,11 +105,9 @@ The config is YAML on three levels, each overriding the one before:
 In a config you can:
 
 - add your own checks: installed skills or agents that work read-only and don't launch other agents;
-- arrange checks into groups and groups into profiles, and pick the profile that runs;
+- list checks in profiles and pick the profile that runs, as
+  [Checks and profiles](#checks-and-profiles) shows;
 - set the static check command, usually a script that runs your linters and tests;
-- set `fixer-mode`: `ask` to confirm every fix, `auto` to fix at once;
-- limit the fixer: `fixer-budget` fixes in a row for failed static checks, and `max-rounds` rounds
-  of review and fixes;
 - set how many checks run at once, and how long each may run.
 
 Edit the files by hand or ask the agent. "Set up review-hub for this project" creates a project config
@@ -85,37 +125,20 @@ host's permissions is safe and saves a prompt per call.
 
 ## Review files
 
-Every review keeps its config, input, check answers, reports, fixer answers and command logs in
+Every review keeps its config, input, check answers, reports and command logs in
 `~/.local/state/review-hub/reviews/` (`$XDG_STATE_HOME/review-hub/reviews/` if that is set), in a
-directory per project, branch and start time. In each round, `static/index.md` lists the commands
-that ran, `static` included, next to their logs. Nothing cleans the reviews up.
-
-## Layout
-
-- [start-review](skills/start-review/SKILL.md): the coordinator skill, the entry point of a review.
-  - [start-check](skills/start-review/references/start-check.md): how to start one check and accept its
-    answer.
-  - [check-prompt](skills/start-review/references/check-prompt.md): the prompt every check gets, a
-    wrapper around the check's own prompt.
-  - [remote](skills/start-review/references/remote.md): how to read a PR without a checkout and post
-    the comment.
-  - [report](skills/start-review/references/report.md): the report template.
-  - [start-fixer](skills/start-review/references/start-fixer.md): how to start the fixer.
-- [configure](skills/configure/SKILL.md): the skill that sets up a project config, changes configs and
-  explains what runs.
-- [scripts/config.py](scripts/config.py): merges and validates the config levels.
-- [scripts/exec.py](scripts/exec.py): the executor, the queue and journal of the commands that run
-  in a local round.
-- [contracts/input.md](contracts/input.md) and [contracts/output.md](contracts/output.md): a
-  check's input and the format of its answer; [contracts/fixer.md](contracts/fixer.md): the fixer's
-  answer. Each has an example next to it.
+directory per project, branch and start time. Its `static/index.md` lists the commands that ran,
+`static` included, next to their logs. Nothing cleans the reviews up.
 
 ## Roadmap
 
 - **Analyzer**: a replaceable job that picks the checks a change needs, from all of them down to a few
-  for a tiny change. Until then, every check of the active profile runs.
+  for a tiny change. Until then, a review runs every check of its profiles.
 - **Stronger bundled checks**: the agent prompts in `agents/` are short drafts.
-- **Fixing a PR**, with a push to its branch.
-- **Reproducing findings**: a job that writes a failing test for each high finding of a local round,
-  in a separate worktree, to confirm it before the fix.
+- **More bundled checks**: security, migrations, compatibility, performance, tests, project
+  conventions, dependencies.
+- **Fixer**: a job that fixes failed static checks and findings in a local review, then reviews the
+  result again, within limits the config sets.
+- **Reproducing findings**: a job that writes a failing test for each high finding of a local
+  review, in a separate worktree, to confirm it.
 - **Validator** for check answers against the contract.

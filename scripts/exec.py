@@ -1,4 +1,4 @@
-"""Keep the journal of commands run in a local review round, so each command runs once, one at a time.
+"""Keep the journal of commands run in a local review, so each command runs once, one at a time.
 
 The script runs nothing. The caller claims a command, runs it with its own shell, so the host's
 permission rules see the real command, and reports the exit code with `finish`. While a command
@@ -6,8 +6,7 @@ runs, other claims wait: commands run one at a time. A claim of a command alread
 compared with whitespace collapsed, waits for it and gets its result instead of a new run.
 
 A journal is a directory: `.state.json` holds the runs, `index.md` lists them for people, and
-`<id>.log` holds each run's output. The coordinator creates it with `init` and, after the fixer
-changes the code, marks every result outdated with `outdate`.
+`<id>.log` holds each run's output. The coordinator creates it with `init`.
 
 A claim can name its owner. The coordinator releases an owner's running runs when its worker ends,
 so a dead worker doesn't hold the queue. A run that is neither finished nor released holds the queue
@@ -34,7 +33,6 @@ RUNNING = "running"  # claimed and not finished; holds the queue until its lease
 DONE = "done"  # finished with an exit code; claims of the same command get this result
 RELEASED = "released"  # given up without a result
 EXPIRED = "expired"  # its lease ran out before it finished
-OUTDATED = "outdated"  # its result belongs to code the fixer has changed since
 ACTIVE = (RUNNING, DONE)  # the statuses that `list` shows and that claims match
 SHELL_OPERATORS = set(";&|#\n")
 SCRIPT = Path(__file__).resolve()
@@ -206,14 +204,6 @@ def release(path, run_id, owner):
             print(describe(run))
 
 
-def outdate(path):
-    with journal(path, write=True) as state:
-        marked = [run for run in state["runs"] if run["status"] in ACTIVE]
-        for run in marked:
-            run["status"] = OUTDATED
-    print(f"marked {len(marked)} runs outdated")
-
-
 def list_runs(path):
     with journal(path, write=True) as state:
         expire_leases(state, time.time())
@@ -236,7 +226,7 @@ def show(path, run_id):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--journal", required=True, help="the journal directory")
-    parser.add_argument("--owner", help="who claims or releases: a check's name, or static")
+    parser.add_argument("--owner", help="who claims or releases: static, or <profile>/<name> for a check")
     actions = parser.add_subparsers(dest="action", required=True)
 
     init_parser = actions.add_parser("init", help="create the journal")
@@ -248,7 +238,6 @@ def main():
     finish_parser.add_argument("exit_code", type=int)
     release_parser = actions.add_parser("release", help="give up a run, or every running run of --owner")
     release_parser.add_argument("id", type=int, nargs="?")
-    actions.add_parser("outdate", help="mark every result outdated after the code changed")
     actions.add_parser("list", help="list the running and finished runs")
     show_parser = actions.add_parser("show", help="print the full output of a run")
     show_parser.add_argument("id", type=int)
@@ -264,8 +253,6 @@ def main():
             finish(path, args.id, args.exit_code)
         elif args.action == "release":
             release(path, args.id, args.owner)
-        elif args.action == "outdate":
-            outdate(path)
         elif args.action == "list":
             list_runs(path)
         else:
